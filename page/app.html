@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>模型雷达</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <div>
+        <h1>模型雷达</h1>
+        <p class="sub">选择供应商，定时抓取最新模型列表，并逐个探测模型可用性。</p>
+      </div>
+      <div class="top-status">
+        <span id="running-pill" class="pill pill-quiet">待机</span>
+        <span id="next-run" class="muted"></span>
+      </div>
+    </header>
+
+    <div id="warnings" class="warnings" hidden></div>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>供应商</h2>
+          <p class="hint">选中的供应商会参与定时扫描。模型数来自 Magpie 最近一次抓取到的供应商模型列表。</p>
+        </div>
+        <div class="head-actions">
+          <label class="show-all-providers"><input id="show-all-providers" type="checkbox"> 显示全部</label>
+          <button id="select-all" class="btn btn-ghost" type="button">全选</button>
+          <button id="clear-all" class="btn btn-ghost" type="button">清空</button>
+        </div>
+      </div>
+      <div id="providers" class="providers"></div>
+      <p id="providers-empty" class="empty" hidden>没有可选的供应商。</p>
+
+      <div class="form-grid">
+        <label class="field">
+          <span>定时间隔（分钟）</span>
+          <input id="interval" type="number" min="1" max="1440" step="1" inputmode="numeric">
+        </label>
+        <label class="field">
+          <span>可用性探测范围</span>
+          <select id="probe-scope">
+            <option value="chosen">仅 Magpie 已启用模型</option>
+            <option value="all">供应商全部模型</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>单次探测超时（毫秒）</span>
+          <input id="timeout" type="number" min="1000" max="60000" step="500" inputmode="numeric">
+        </label>
+        <label class="field">
+          <span>并发</span>
+          <input id="concurrency" type="number" min="1" max="8" step="1" inputmode="numeric">
+        </label>
+      </div>
+
+      <div class="checks">
+        <label><input id="auto" type="checkbox"> 启用定时</label>
+        <label><input id="probe" type="checkbox"> 启用可用性探测（每个模型发一条 max_tokens=8 的探测请求）</label>
+        <label><input id="refresh" type="checkbox"> 扫描前刷新供应商模型列表（magpie provider refresh）</label>
+      </div>
+
+      <div class="actions">
+        <button id="save" class="btn btn-primary" type="button">保存设置</button>
+        <button id="run" class="btn" type="button">立即运行一次</button>
+        <span id="dirty-note" class="muted">设置已保存</span>
+        <span id="action-msg" class="action-msg" role="status"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>模型与可用性</h2>
+          <p id="last-run" class="hint">还没有运行记录。</p>
+        </div>
+      </div>
+      <div id="filterbar" class="filterbar">
+        <div class="filter-row">
+          <span class="filter-label">可用性</span>
+          <div class="chip-group" role="group" aria-label="可用性筛选">
+            <button type="button" class="chip" data-status-filter="available" data-label="成功">成功</button>
+            <button type="button" class="chip" data-status-filter="all" data-label="全部">全部</button>
+            <button type="button" class="chip" data-status-filter="failed" data-label="失败">失败</button>
+            <button type="button" class="chip" data-status-filter="none" data-label="未探测">未探测</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">分类</span>
+          <div class="chip-group" role="group" aria-label="模型分类筛选">
+            <button type="button" class="chip" data-category-filter="all" data-label="全部">全部</button>
+            <button type="button" class="chip" data-category-filter="openai" data-label="OpenAI">OpenAI</button>
+            <button type="button" class="chip" data-category-filter="anthropic" data-label="Anthropic">Anthropic</button>
+            <button type="button" class="chip" data-category-filter="gemini" data-label="Gemini">Gemini</button>
+            <button type="button" class="chip" data-category-filter="cn" data-label="国模">国模</button>
+            <button type="button" class="chip" data-category-filter="other" data-label="其他">其他</button>
+          </div>
+          <span class="filter-spacer"></span>
+          <label class="sort-label">排序
+            <select id="sort-field">
+              <option value="name">按名称（默认倒序）</option>
+              <option value="provider">按供应商（默认正序）</option>
+            </select>
+          </label>
+          <button id="sort-dir" type="button" class="chip">倒序 ↓</button>
+        </div>
+      </div>
+      <div id="filter-summary" class="filter-summary"></div>
+      <div id="results" class="results"></div>
+    </section>
+
+    <section class="card history-card">
+      <div class="card-head"><h2>运行记录</h2></div>
+      <div id="history" class="history"></div>
+    </section>
+
+    <footer class="foot">数据只保存在本机 Magpie 配置目录的 plugin-data/magpie-model-radar/state.json。</footer>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+</body>
+</html>

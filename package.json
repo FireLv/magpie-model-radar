@@ -1,0 +1,50 @@
+{
+  "name": "magpie-model-radar",
+  "version": "0.1.4",
+  "description": "Choose Magpie providers, fetch their latest model lists on a timer, and probe each model's availability.",
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "index.js",
+    "src/",
+    "page/",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-page",
+    "magpie-plugin",
+    "model",
+    "availability"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check index.js && node --check src/service.js && node --check src/magpie-data.js && node --check src/probe.js && node --check page/app.js && node --check page/boot.js"
+  },
+  "magpie": {
+    "name": "模型雷达",
+    "summary": {
+      "en": "Pick providers, fetch their latest models on a timer, and probe every model's availability.",
+      "zh": "选择供应商，定时获取供应商最新的模型列表，并探测每个模型的可用性。"
+    },
+    "page": {
+      "title": "Model Radar",
+      "titles": {
+        "zh": "模型雷达"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 18791,
+        "option": "port"
+      },
+      "keepAlive": true
+    },
+    "options": {
+      "port": 18791
+    },
+    "permissions": []
+  }
+}
