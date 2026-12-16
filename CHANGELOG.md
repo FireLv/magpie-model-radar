@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- 页面右上角新增「刷新到最新版」按钮：调用 `magpie plugin off/on` 重载插件宿主，自动轮询服务回来后刷新页面，不用再去插件列表先停用再启用。
+
 ## 0.1.4
 
 - 分类新增 Gemini（Gemini Neon、Carbon 等）。

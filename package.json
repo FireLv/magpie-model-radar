@@ -1,6 +1,6 @@
 {
   "name": "magpie-model-radar",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Choose Magpie providers, fetch their latest model lists on a timer, and probe each model's availability.",
   "type": "module",
   "main": "./index.js",

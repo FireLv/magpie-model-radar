@@ -45,7 +45,8 @@ h2 { margin: 0; font-size: 15px; }
 h3 { margin: 0; font-size: 14px; }
 .sub, .hint, .muted { color: var(--muted); margin: 0; }
 .hint { font-size: 12px; }
-.top-status { text-align: right; white-space: nowrap; padding-top: 4px; }
+.top-status { text-align: right; white-space: nowrap; padding-top: 4px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.top-reload { font-size: 12px; }
 .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; border: 1px solid var(--line); }
 .pill-quiet { color: var(--muted); }
 .pill-run { color: var(--accent); background: var(--accent-soft); border-color: transparent; }

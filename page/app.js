@@ -322,6 +322,35 @@
       view.sortDir = view.sortDir === "desc" ? "asc" : "desc";
       renderResults();
     });
+    $("reload-plugin").addEventListener("click", async () => {
+      const btn = $("reload-plugin");
+      if (btn.disabled) return;
+      const beforeBuild = ui.data?.build || "";
+      btn.disabled = true;
+      btn.textContent = "正在重载…";
+      $("action-msg").textContent = "正在重载插件（停用 → 启用）…";
+      try {
+        const r = await api("api/reload", { method: "POST", body: "{}" });
+        if (!r.ok) throw new Error(r.error || "重载失败");
+        let sawDown = false;
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          try {
+            const res = await fetch("api/state", { headers: { "x-model-radar-key": window.__PAGE_KEY__ || "" } });
+            if (res.ok) {
+              const next = await res.json();
+              if (sawDown || (next.build && next.build !== beforeBuild)) { location.reload(); return; }
+            }
+          } catch { sawDown = true; }
+        }
+        throw new Error("重载超时，请手动刷新页面");
+      } catch (error) {
+        $("action-msg").textContent = `刷新失败：${error.message || error}`;
+        btn.disabled = false;
+        btn.textContent = "刷新到最新版";
+      }
+    });
     $("providers").addEventListener("change", (event) => {
       const cb = event.target.closest("input[data-provider]");
       if (!cb) return;

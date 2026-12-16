@@ -1,7 +1,8 @@
 // Invoke the local magpie CLI to refresh one provider's vendor model list.
 // `magpie provider refresh <id>` is the same action as the app's "Fetch models".
-import { execFile } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 function isFile(file) {
@@ -53,4 +54,50 @@ export function refreshProviderModels(providerId, options = {}) {
       },
     );
   });
+}
+
+/**
+ * 页面上的「刷新到最新版」= 插件 停用 → 启用（Magpie 重载插件宿主）。
+ *
+ * 必须在独立进程里做两步：停用会结束当前插件宿主，宿主里剩下的定时器
+ * 和 await 都不会再跑；所以把 off → 等 1.2 秒 → on 写进一个脱离父进程的
+ * 小脚本（detached）后立即返回。
+ */
+export function schedulePluginReload(pluginRoot, options = {}) {
+  const cli = options.cliPath || findMagpieCli();
+  if (!cli) return { ok: false, error: "找不到 magpie CLI（可设置 MAGPIE_CLI_PATH）" };
+  const scriptPath = path.join(os.tmpdir(), `magpie-model-radar-reload-${process.pid}-${Date.now()}.mjs`);
+  const source = [
+    'import { execFileSync } from "node:child_process";',
+    'import { unlinkSync } from "node:fs";',
+    'const [cli, root] = JSON.parse(Buffer.from(process.argv[2], "base64").toString("utf8"));',
+    'try { execFileSync(cli, ["plugin", "off", root], { stdio: "ignore", windowsHide: true, timeout: 60000 }); } catch {}',
+    'await new Promise((resolve) => setTimeout(resolve, 1200));',
+    'try { execFileSync(cli, ["plugin", "on", root], { stdio: "ignore", windowsHide: true, timeout: 60000 }); } catch {}',
+    'try { unlinkSync(process.argv[1]); } catch {}',
+  ].join("\n");
+  try {
+    fs.writeFileSync(scriptPath, source, "utf8");
+    const payload = Buffer.from(JSON.stringify([cli, pluginRoot]), "utf8").toString("base64");
+    if (process.platform !== "win32") {
+      const child = spawn(process.execPath, [scriptPath, payload], { detached: true, stdio: "ignore" });
+      child.unref();
+      return { ok: true, reloading: true };
+    }
+    const commandLine = `"${process.execPath}" "${scriptPath}" ${payload}`;
+    const ps = "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$env:MMR_MODEL_RADAR_RELOAD_CMD} | ForEach-Object { $_.ReturnValue }";
+    const systemRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+    const powerShell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const out = execFileSync(powerShell, ["-NoProfile", "-NonInteractive", "-Command", ps], {
+      timeout: 30000,
+      encoding: "utf8",
+      windowsHide: true,
+      env: { ...process.env, MMR_MODEL_RADAR_RELOAD_CMD: commandLine },
+    });
+    const code = String(out).trim().split(/\s+/).pop();
+    if (code !== "0") return { ok: false, error: `WMI Win32_Process.Create ReturnValue=${code}` };
+    return { ok: true, reloading: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }

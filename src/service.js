@@ -8,10 +8,10 @@ import { fileURLToPath } from "node:url";
 
 import { gatewayBase, magpieDirs, readProviderCatalog } from "./magpie-data.js";
 import { probeModel } from "./probe.js";
-import { refreshProviderModels } from "./magpie-cli.js";
+import { refreshProviderModels, schedulePluginReload } from "./magpie-cli.js";
 import { DEFAULT_SETTINGS, normalizeSettings, validateSettingsPatch } from "./settings.js";
 
-export const SERVICE_BUILD = "model-radar@0.1.4";
+export const SERVICE_BUILD = "model-radar@0.1.5";
 export const DEFAULT_PORT = 18791;
 export const STATE_VERSION = 1;
 
@@ -234,6 +234,9 @@ export async function startModelRadarService(options = {}) {
   const stateFile = options.stateFile
     ? path.resolve(options.stateFile)
     : path.join(configDir, "plugin-data", "magpie-model-radar", "state.json");
+  const pluginRoot = options.pluginRoot
+    ? path.resolve(options.pluginRoot)
+    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const now = typeof options.now === "function" ? options.now : () => Date.now();
   const readCatalog = typeof options.readCatalog === "function"
     ? options.readCatalog
@@ -259,6 +262,7 @@ export async function startModelRadarService(options = {}) {
   let nextRunAt = null;
   let currentRun = null;
   let closed = false;
+  let lastReloadRequestAt = 0;
 
   function persist() {
     try {
@@ -570,6 +574,16 @@ export async function startModelRadarService(options = {}) {
       if (!tokenOK(req)) return sendJson(res, 401, { error: "页面密钥无效" });
       await readJsonBody(req).catch(() => ({}));
       sendJson(res, 200, requestRun("manual"));
+      return;
+    }
+    if (pathname === "/api/reload" && req.method === "POST") {
+      if (!tokenOK(req)) return sendJson(res, 401, { error: "页面密钥无效" });
+      await readJsonBody(req).catch(() => ({}));
+      if (Date.now() - lastReloadRequestAt < 5000) return sendJson(res, 200, { ok: true, reloading: true, duplicate: true });
+      const reload = schedulePluginReload(pluginRoot, { cliPath: options.magpieCli });
+      if (!reload.ok) return sendJson(res, 500, { error: reload.error || "重载失败" });
+      lastReloadRequestAt = Date.now();
+      sendJson(res, 200, reload);
       return;
     }
     if (req.method === "GET" || req.method === "HEAD") {
