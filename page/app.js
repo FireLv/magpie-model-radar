@@ -31,6 +31,11 @@
     return typeof n === "number" ? n.toLocaleString("en-US") : "—";
   }
 
+  function shortNote(value, max = 10) {
+    const chars = Array.from(String(value ?? ""));
+    return chars.length > max ? `${chars.slice(0, max).join("")}...` : chars.join("");
+  }
+
   function timeShort(value) {
     return fmtTime(value);
   }
@@ -223,10 +228,11 @@
     }
 
     $("results").innerHTML = `<table>
-      <thead><tr><th>模型</th><th>分类</th><th>供应商</th><th>可用性</th><th>延迟</th><th>更新时间</th><th>说明</th></tr></thead>
-      <tbody>${visible.map(({ pid, providerName, cat, m, a, isNew }) => {
+      <thead><tr><th>模型</th><th>分类</th><th>供应商</th><th>可用性</th><th>延迟</th><th>更新时间</th><th>说明</th><th>操作</th></tr></thead>
+      <tbody>${visible.map(({ pid, providerName, cat, m, a, isNew, key }) => {
         const st = a?.state || "none";
         const label = stateLabel[st] || "未探测";
+        const fullNote = a?.message || "";
         return `<tr>
           <td class="model-name"><span class="model-title">${esc(m.name || m.id)}</span>${m.selected ? ' <span class="badge">已启用</span>' : ""}${isNew ? ' <span class="badge badge-new">新</span>' : ""}<span class="mid">${esc(m.id)} ·</span><span class="mid">${fmtNumber(m.context)} ctx / ${fmtNumber(m.output)} out</span></td>
           <td><span class="badge">${esc(CATEGORY_LABEL[cat])}</span></td>
@@ -234,7 +240,8 @@
           <td><span class="st st-${esc(st)}">${label}</span></td>
           <td class="num">${a?.latencyMs != null ? `${a.latencyMs} ms` : "—"}</td>
           <td class="num">${a?.checkedAt ? fmtTime(a.checkedAt) : "—"}</td>
-          <td>${esc(a?.message || "")}</td>
+          <td class="note-cell"><span class="note-text" title="${esc(fullNote)}">${esc(shortNote(fullNote))}</span></td>
+          <td class="ops-cell"><button type="button" class="btn btn-ghost probe-btn" data-probe-key="${esc(key)}">立即探测</button></td>
         </tr>`;
       }).join("")}</tbody></table>`;
   }
@@ -251,6 +258,8 @@
   function renderStatus() {
     const data = ui.data;
     if (!data) return;
+    const versionMatch = /^model-radar@(.+)$/.exec(String(data.build || ""));
+    $("version").textContent = versionMatch ? `v${versionMatch[1]}` : (data.build || "版本未知");
     const pill = $("running-pill");
     if (data.running) { pill.textContent = "运行中…"; pill.className = "pill pill-run"; }
     else { pill.textContent = "待机"; pill.className = "pill pill-quiet"; }
@@ -306,6 +315,20 @@
     toast.timer = setTimeout(() => { t.hidden = true; }, 2600);
   }
 
+  function showProbeDialog(payload) {
+    const result = payload?.result || {};
+    const st = result.state || "unknown";
+    const label = stateLabel[st] || "未知";
+    $("probe-dialog-title").textContent = `立即探测 · ${payload?.model?.name || payload?.model?.id || payload?.key || ""}`;
+    $("probe-dialog-body").innerHTML = `
+      <div class="probe-line"><span class="st st-${esc(st)}">${esc(label)}</span><span class="muted">HTTP ${esc(result.httpStatus ?? "—")}</span><span class="muted">${result.latencyMs != null ? `${esc(result.latencyMs)} ms` : "—"}</span><span class="muted">${esc(fmtTime(result.checkedAt))}</span></div>
+      <div class="probe-meta">${esc(payload?.provider?.name || "")} · ${esc(payload?.model?.id || payload?.key || "")}</div>
+      <div class="probe-message">${esc(result.message || "（无说明）")}</div>`;
+    const dialog = $("probe-dialog");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  }
+
   function bind() {
     $("filterbar").addEventListener("click", (event) => {
       const status = event.target.closest("[data-status-filter]");
@@ -322,6 +345,26 @@
       view.sortDir = view.sortDir === "desc" ? "asc" : "desc";
       renderResults();
     });
+    $("results").addEventListener("click", async (event) => {
+      const btn = event.target.closest("[data-probe-key]");
+      if (!btn || btn.disabled) return;
+      const key = btn.dataset.probeKey;
+      btn.disabled = true;
+      btn.textContent = "探测中…";
+      try {
+        const payload = await api("api/probe", { method: "POST", body: JSON.stringify({ key }) });
+        await load();
+        showProbeDialog(payload);
+      } catch (error) {
+        toast(`探测失败：${error.message || error}`);
+        btn.disabled = false;
+        btn.textContent = "立即探测";
+      }
+    });
+    $("probe-dialog-close").addEventListener("click", () => $("probe-dialog").close());
+    $("probe-dialog").addEventListener("click", (event) => {
+      if (event.target === $("probe-dialog")) $("probe-dialog").close();
+    });
     $("reload-plugin").addEventListener("click", async () => {
       const btn = $("reload-plugin");
       if (btn.disabled) return;
@@ -333,7 +376,7 @@
         const r = await api("api/reload", { method: "POST", body: "{}" });
         if (!r.ok) throw new Error(r.error || "重载失败");
         let sawDown = false;
-        const deadline = Date.now() + 20000;
+        const deadline = Date.now() + 60000;
         while (Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 500));
           try {

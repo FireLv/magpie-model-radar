@@ -15,6 +15,7 @@
         <p class="sub">选择供应商，定时抓取最新模型列表，并逐个探测模型可用性。</p>
       </div>
       <div class="top-status">
+        <span id="version" class="pill pill-quiet version-pill" title="模型雷达版本">—</span>
         <span id="running-pill" class="pill pill-quiet">待机</span>
         <span id="next-run" class="muted"></span>
         <button id="reload-plugin" class="btn btn-ghost top-reload" type="button" title="等同于在插件列表里先停用、再启用：重载插件宿主并载入最新版">刷新到最新版</button>
@@ -123,5 +124,12 @@
     <footer class="foot">数据只保存在本机 Magpie 配置目录的 plugin-data/magpie-model-radar/state.json。</footer>
   </div>
   <div id="toast" class="toast" hidden></div>
+  <dialog id="probe-dialog" class="probe-dialog" aria-labelledby="probe-dialog-title">
+    <div class="probe-dialog-head">
+      <h3 id="probe-dialog-title">立即探测结果</h3>
+      <button id="probe-dialog-close" class="btn btn-ghost" type="button">关闭</button>
+    </div>
+    <div id="probe-dialog-body"></div>
+  </dialog>
 </body>
 </html>

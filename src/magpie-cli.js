@@ -63,22 +63,46 @@ export function refreshProviderModels(providerId, options = {}) {
  * 和 await 都不会再跑；所以把 off → 等 1.2 秒 → on 写进一个脱离父进程的
  * 小脚本（detached）后立即返回。
  */
+/**
+ * Magpie 的 plugin on/off 对 github:owner/repo 安装只认包名（或 github: spec），
+ * 不认 node_modules 下的安装目录路径；本地路径安装则两者都认。
+ * 统一用 package.json 的包名，两种安装方式都能寻址。
+ */
+export function pluginCliRef(pluginRoot) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(pluginRoot, "package.json"), "utf8"));
+    if (typeof parsed?.name === "string" && parsed.name.trim()) return parsed.name.trim();
+  } catch { /* fall back to the root path */ }
+  return pluginRoot;
+}
+
 export function schedulePluginReload(pluginRoot, options = {}) {
   const cli = options.cliPath || findMagpieCli();
   if (!cli) return { ok: false, error: "找不到 magpie CLI（可设置 MAGPIE_CLI_PATH）" };
+  const pluginRef = options.pluginRef || pluginCliRef(pluginRoot);
+  const n = Number(options.port);
+  const port = Number.isInteger(n) && n > 0 && n <= 65535 ? n : 18791;
   const scriptPath = path.join(os.tmpdir(), `magpie-model-radar-reload-${process.pid}-${Date.now()}.mjs`);
   const source = [
     'import { execFileSync } from "node:child_process";',
     'import { unlinkSync } from "node:fs";',
-    'const [cli, root] = JSON.parse(Buffer.from(process.argv[2], "base64").toString("utf8"));',
-    'try { execFileSync(cli, ["plugin", "off", root], { stdio: "ignore", windowsHide: true, timeout: 60000 }); } catch {}',
-    'await new Promise((resolve) => setTimeout(resolve, 1200));',
-    'try { execFileSync(cli, ["plugin", "on", root], { stdio: "ignore", windowsHide: true, timeout: 60000 }); } catch {}',
+    'const [cli, ref, port] = JSON.parse(Buffer.from(process.argv[2], "base64").toString("utf8"));',
+    'try { execFileSync(cli, ["plugin", "off", ref], { stdio: "ignore", windowsHide: true, timeout: 60000 }); } catch {}',
+    'const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
+    'const health = "http://127.0.0.1:" + port + "/_health";',
+    'const deadline = Date.now() + 30000;',
+    'for (;;) {',
+    '  try { const r = await fetch(health, { signal: AbortSignal.timeout(500) }); await r.text(); } catch { break; }',
+    '  if (Date.now() >= deadline) break;',
+    '  await sleep(200);',
+    '}',
+    'await sleep(200);',
+    'try { execFileSync(cli, ["plugin", "on", ref], { stdio: "ignore", windowsHide: true, timeout: 60000 }); } catch {}',
     'try { unlinkSync(process.argv[1]); } catch {}',
   ].join("\n");
   try {
     fs.writeFileSync(scriptPath, source, "utf8");
-    const payload = Buffer.from(JSON.stringify([cli, pluginRoot]), "utf8").toString("base64");
+    const payload = Buffer.from(JSON.stringify([cli, pluginRef, port]), "utf8").toString("base64");
     if (process.platform !== "win32") {
       const child = spawn(process.execPath, [scriptPath, payload], { detached: true, stdio: "ignore" });
       child.unref();

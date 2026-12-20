@@ -6,22 +6,23 @@ import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { gatewayBase, magpieDirs, readProviderCatalog } from "./magpie-data.js";
-import { probeModel } from "./probe.js";
+import { gatewayBase, magpieDirs, readClientShapes, readProviderCatalog } from "./magpie-data.js";
+import { probeModel, probeModelCodex } from "./probe.js";
 import { refreshProviderModels, schedulePluginReload } from "./magpie-cli.js";
 import { DEFAULT_SETTINGS, normalizeSettings, validateSettingsPatch } from "./settings.js";
 
-export const SERVICE_BUILD = "model-radar@0.1.5";
+export const SERVICE_BUILD = "model-radar@0.1.11";
 export const DEFAULT_PORT = 18791;
 export const STATE_VERSION = 1;
 
 const PAGE_ROOT = fileURLToPath(new URL("../page/", import.meta.url));
 const MAX_TIMER_MS = 2_147_483_647;
-const PORT_RETRY_WINDOW_MS = 5_000;
+const PORT_RETRY_WINDOW_MS = 20_000;
 const BODY_LIMIT = 64 * 1024;
+const CODEX_PROBE_MIN_TIMEOUT_MS = 60_000;
 const SERVICE_LIMITS = Object.freeze({
   bodyBytes: BODY_LIMIT,
-  requestTimeoutMs: 30_000,
+  requestTimeoutMs: 120_000,
   headersTimeoutMs: 10_000,
 });
 const MIME = {
@@ -247,6 +248,12 @@ export async function startModelRadarService(options = {}) {
   const runProbe = typeof options.runProbe === "function"
     ? options.runProbe
     : (model, cfg) => probeModel(model, { ...cfg, base: options.gatewayUrl ?? gatewayBase(options.env ?? process.env) });
+  const runCodexProbe = typeof options.runCodexProbe === "function"
+    ? options.runCodexProbe
+    : (model, cfg) => probeModelCodex(model, { ...cfg, base: options.gatewayUrl ?? gatewayBase(options.env ?? process.env) });
+  const readCodexShape = typeof options.readCodexShape === "function"
+    ? options.readCodexShape
+    : () => readClientShapes({ configDir });
   const pageKeyFile = path.join(path.dirname(stateFile), "page-key");
   const pageKey = loadOrCreatePageKey(pageKeyFile);
 
@@ -391,18 +398,20 @@ export async function startModelRadarService(options = {}) {
       // 2) Probe every model in the requested scope.
       if (settings.probe) {
         const targets = [];
+        const codexShape = readCodexShape();
         for (const id of settings.providers) {
           const snap = state.snapshots[id];
           if (!snap || !Array.isArray(snap.models)) continue;
+          const provider = (catalog.providers ?? []).find((x) => x.id === id);
           for (const m of snap.models) {
             if (settings.probeScope === "chosen" && m.selected !== true) continue;
-            targets.push({ key: `${id}/${m.id}`, model: m.id });
+            targets.push({ key: `${id}/${m.id}`, model: m.id, provider });
           }
         }
         summary.probed = targets.length;
         const session = `magpie-model-radar/${started}`;
         const results = await mapLimit(targets, settings.concurrency, async (target) => {
-          const result = await runProbe(target.key, { timeoutMs: settings.timeoutMs, session });
+          const result = await probeTarget(target.provider, target.key, session, codexShape);
           return { key: target.key, result };
         });
         const checkedAt = isoAt(now());
@@ -452,6 +461,52 @@ export async function startModelRadarService(options = {}) {
         armTimer();
       });
     return { ok: true, started: true, running: true };
+  }
+
+  async function probeTarget(provider, key, session, codexShape = readCodexShape()) {
+    if (provider?.codexAsSent === true && codexShape?.headers) {
+      return runCodexProbe(key, {
+        // The Codex-shaped gate round trip takes ~35s when it is busy.
+        timeoutMs: Math.max(state.settings.timeoutMs, CODEX_PROBE_MIN_TIMEOUT_MS),
+        session,
+        codexHeaders: codexShape.headers,
+      });
+    }
+    return runProbe(key, { timeoutMs: state.settings.timeoutMs, session });
+  }
+
+  async function probeOne(key) {
+    const slash = key.indexOf("/");
+    if (slash <= 0 || slash === key.length - 1) return { status: 400, error: "模型 key 格式是 provider/model" };
+    const pid = key.slice(0, slash);
+    const mid = key.slice(slash + 1);
+    const snap = state.snapshots?.[pid];
+    const model = Array.isArray(snap?.models) ? snap.models.find((m) => m.id === mid) : null;
+    if (!model) return { status: 404, error: `模型不在当前快照里：${key}` };
+
+    let provider = null;
+    let catalog = null;
+    try { catalog = readCatalog(); } catch { /* fall through with no provider */ }
+    provider = (catalog?.providers ?? []).find((x) => x.id === pid) ?? null;
+    const session = `magpie-model-radar/probe-one/${Date.now()}`;
+    const result = await probeTarget(provider, key, session);
+    const checkedAt = isoAt(now());
+    const entry = {
+      state: result.state ?? "unknown",
+      httpStatus: result.httpStatus ?? null,
+      latencyMs: typeof result.latencyMs === "number" ? result.latencyMs : null,
+      message: typeof result.message === "string" ? result.message.slice(0, 240) : "",
+      checkedAt,
+    };
+    state.availability[key] = entry;
+    persist();
+    return {
+      ok: true,
+      key,
+      model: { id: model.id, name: model.name || model.id },
+      provider: { id: pid, name: provider?.name || pid },
+      result: entry,
+    };
   }
 
   function tokenOK(req) {
@@ -576,11 +631,21 @@ export async function startModelRadarService(options = {}) {
       sendJson(res, 200, requestRun("manual"));
       return;
     }
+    if (pathname === "/api/probe" && req.method === "POST") {
+      if (!tokenOK(req)) return sendJson(res, 401, { error: "页面密钥无效" });
+      const body = await readJsonBody(req);
+      const key = typeof body.key === "string" ? body.key.trim() : "";
+      if (!key) return sendJson(res, 400, { error: "缺少模型 key" });
+      const outcome = await probeOne(key);
+      if (outcome.error) return sendJson(res, outcome.status || 400, { error: outcome.error });
+      sendJson(res, 200, outcome);
+      return;
+    }
     if (pathname === "/api/reload" && req.method === "POST") {
       if (!tokenOK(req)) return sendJson(res, 401, { error: "页面密钥无效" });
       await readJsonBody(req).catch(() => ({}));
       if (Date.now() - lastReloadRequestAt < 5000) return sendJson(res, 200, { ok: true, reloading: true, duplicate: true });
-      const reload = schedulePluginReload(pluginRoot, { cliPath: options.magpieCli });
+      const reload = schedulePluginReload(pluginRoot, { cliPath: options.magpieCli, port });
       if (!reload.ok) return sendJson(res, 500, { error: reload.error || "重载失败" });
       lastReloadRequestAt = Date.now();
       sendJson(res, 200, reload);

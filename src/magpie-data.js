@@ -39,6 +39,45 @@ function readJson(file) {
   }
 }
 
+function cleanShapeHeaderValue(value) {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    const first = value.find((entry) => typeof entry === "string");
+    return typeof first === "string" ? first : null;
+  }
+  return null;
+}
+
+/**
+ * The codex-shaped request headers Magpie captured from a real Codex client.
+ * They are what a relay's "official client only" gate looks at. Only the
+ * codex block is read, and its values stay in memory (never returned to the
+ * page or written to state).
+ */
+export function readClientShapes({ configDir } = {}) {
+  const dir = configDir || magpieDirs().config;
+  const raw = readJson(path.join(dir, "client-shapes.json"));
+  const block = raw && typeof raw === "object" ? raw.codex : null;
+  if (!block || typeof block !== "object" || Array.isArray(block)) return null;
+
+  const headers = {};
+  for (const [name, values] of Object.entries(block)) {
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) continue;
+    if (/^(host|content-length|connection|transfer-encoding)$/i.test(name)) continue;
+    const value = cleanShapeHeaderValue(values);
+    if (typeof value === "string" && value.length <= 8192) headers[name] = value;
+  }
+  if (Object.keys(headers).length === 0) return null;
+
+  let metadata = null;
+  try {
+    const metaRaw = raw["codex body"]?.Client_metadata;
+    const metaText = Array.isArray(metaRaw) ? metaRaw[0] : metaRaw;
+    if (typeof metaText === "string") metadata = JSON.parse(metaText);
+  } catch { /* optional: the headers alone are what the gate looks at */ }
+  return { headers, metadata };
+}
+
 function list(v) {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 }
@@ -106,6 +145,8 @@ export function readProviderCatalog({ configDir, cacheDir } = {}) {
       name: typeof raw.name === "string" && raw.name ? raw.name : raw.id,
       off: raw.off === true,
       hidden: raw.hidden === true,
+      baseAPI: typeof raw.baseAPI === "string" ? raw.baseAPI : null,
+      codexAsSent: raw.codexAsSent === true,
       ready: st ? st.ready === true : null,
       fetchedAt: typeof st?.fetched === "string" ? st.fetched : null,
       modelCount: models.length,
@@ -124,6 +165,8 @@ export function readProviderCatalog({ configDir, cacheDir } = {}) {
       name: typeof st.name === "string" && st.name ? st.name : st.id,
       off: st.off === true,
       hidden: st.hidden === true,
+      baseAPI: typeof st.baseAPI === "string" ? st.baseAPI : null,
+      codexAsSent: false,
       ready: st.ready === true,
       fetchedAt: typeof st.fetched === "string" ? st.fetched : null,
       modelCount: models.length,
