@@ -2,6 +2,7 @@
 
 ## 0.1.11
 
+- README 安装章节：补上 `magpie plugin add github:FireLv/magpie-model-radar` 的远端安装，原来的本机目录写法降为「本地开发安装」。
 - 修「刷新到最新版」在 GitHub 远端安装下失效：`magpie plugin off/on` 改为按包名 `magpie-model-radar` 寻址；Magpie 只认包名或 `github:` spec，不认 `node_modules` 下的安装目录路径（本地路径安装两种都认）。
 
 ## 0.1.10

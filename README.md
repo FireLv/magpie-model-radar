@@ -19,14 +19,24 @@
 
 ## 安装
 
-在本目录执行：
+### 远端安装
 
 ```powershell
-magpie plugin add E:\Projects\AI\dsh-plugins\magpie-model-radar
+magpie plugin add github:FireLv/magpie-model-radar
+```
+
+也可以在 Magpie 的插件列表里搜索「模型雷达」安装。装好后插件自动启用，侧栏的 Plugins 组出现「模型雷达」页；若被关掉：`magpie plugin on magpie-model-radar`。
+
+### 本地开发安装
+
+在仓库根目录执行（把 `<仓库目录的绝对路径>` 换成这个仓库在本机的位置）：
+
+```powershell
+magpie plugin add <仓库目录的绝对路径>
 magpie plugin on magpie-model-radar
 ```
 
-也可以把文件夹拖进 Magpie 的「插件 → 添加插件」。装好后，侧栏的 Plugins 组出现「模型雷达」页。
+也可以把文件夹拖进 Magpie 的「插件 → 添加插件」。
 
 ## 使用
 
