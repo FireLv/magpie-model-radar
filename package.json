@@ -1,6 +1,6 @@
 {
   "name": "magpie-model-radar",
-  "version": "0.1.11",
+  "version": "0.1.17",
   "description": "Choose Magpie providers, fetch their latest model lists on a timer, and probe each model's availability.",
   "type": "module",
   "main": "./index.js",
@@ -21,7 +21,7 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check index.js && node --check src/service.js && node --check src/magpie-data.js && node --check src/probe.js && node --check page/app.js && node --check page/boot.js"
+    "check": "node --check index.js && node --check src/service.js && node --check src/magpie-data.js && node --check src/probe.js && node --check src/notify.js && node --check src/settings.js && node --check page/app.js && node --check page/boot.js"
   },
   "magpie": {
     "name": "模型雷达",

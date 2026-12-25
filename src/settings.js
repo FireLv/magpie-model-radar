@@ -1,3 +1,5 @@
+import { DEFAULT_NOTIFY_SETTINGS, normalizeNotifySettings, validateNotifySettings } from "./notify.js";
+
 export const DEFAULT_SETTINGS = Object.freeze({
   /** selected provider ids */
   providers: [],
@@ -15,6 +17,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   timeoutMs: 20000,
   /** concurrent probe requests */
   concurrency: 2,
+  /** availability-change notifications (DingTalk / Bark) and their target pickers */
+  notify: DEFAULT_NOTIFY_SETTINGS,
 });
 
 export const SETTINGS_LIMITS = Object.freeze({
@@ -44,6 +48,7 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     refreshModels: base.refreshModels,
     timeoutMs: base.timeoutMs,
     concurrency: base.concurrency,
+    notify: normalizeNotifySettings(null, base.notify ?? DEFAULT_NOTIFY_SETTINGS),
   };
   if (!input || typeof input !== "object") return out;
 
@@ -67,6 +72,7 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   if (typeof input.refreshModels === "boolean") out.refreshModels = input.refreshModels;
   if (typeof input.timeoutMs !== "undefined") out.timeoutMs = intIn(input.timeoutMs, SETTINGS_LIMITS.timeoutMs, out.timeoutMs);
   if (typeof input.concurrency !== "undefined") out.concurrency = intIn(input.concurrency, SETTINGS_LIMITS.concurrency, out.concurrency);
+  if (input.notify !== undefined) out.notify = normalizeNotifySettings(input.notify, out.notify);
   return out;
 }
 
@@ -89,5 +95,6 @@ export function validateSettingsPatch(input) {
   for (const name of ["auto", "probe", "refreshModels"]) {
     if (input[name] !== undefined && typeof input[name] !== "boolean") errors.push(`${name} 必须是布尔值`);
   }
+  if (input.notify !== undefined) errors.push(...validateNotifySettings(input.notify));
   return errors;
 }

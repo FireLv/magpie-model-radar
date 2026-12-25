@@ -16,7 +16,7 @@
       </div>
       <div class="top-status">
         <span id="version" class="pill pill-quiet version-pill" title="模型雷达版本">—</span>
-        <span id="running-pill" class="pill pill-quiet">待机</span>
+        <span id="running-pill" class="pill pill-quiet">等待下次运行</span>
         <span id="next-run" class="muted"></span>
         <button id="reload-plugin" class="btn btn-ghost top-reload" type="button" title="等同于在插件列表里先停用、再启用：重载插件宿主并载入最新版">刷新到最新版</button>
       </div>
@@ -24,11 +24,155 @@
 
     <div id="warnings" class="warnings" hidden></div>
 
+    <nav class="main-tabs" role="tablist" aria-label="模型雷达页面">
+      <button type="button" class="main-tab active" id="tab-btn-models" role="tab" aria-selected="true" aria-controls="panel-models" data-tab="models">最新模型可用性</button>
+      <button type="button" class="main-tab" id="tab-btn-notify" role="tab" aria-selected="false" aria-controls="panel-notify" data-tab="notify">可用性变更通知<span id="notify-tab-count" class="tab-count"></span></button>
+      <button type="button" class="main-tab" id="tab-btn-probe" role="tab" aria-selected="false" aria-controls="panel-probe" data-tab="probe">雷达探测设置</button>
+      <button type="button" class="main-tab" id="tab-btn-history" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history">运行记录</button>
+    </nav>
+
+    <div id="panel-models" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-models">
     <section class="card">
       <div class="card-head">
         <div>
-          <h2>供应商</h2>
-          <p class="hint">选中的供应商会参与定时扫描。模型数来自 Magpie 最近一次抓取到的供应商模型列表。</p>
+          <h2>最新模型可用性</h2>
+          <p id="last-run" class="hint">还没有运行记录。</p>
+        </div>
+      </div>
+      <div id="filterbar" class="filterbar">
+        <div class="filter-row">
+          <span class="filter-label">可用性</span>
+          <div class="chip-group" role="group" aria-label="可用性筛选">
+            <button type="button" class="chip" data-status-filter="all" data-label="全部">全部</button>
+            <button type="button" class="chip" data-status-filter="available" data-label="成功">成功</button>
+            <button type="button" class="chip" data-status-filter="failed" data-label="失败">失败</button>
+            <button type="button" class="chip" data-status-filter="none" data-label="未探测">未探测</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">供应商</span>
+          <select id="provider-filter" class="filter-select" aria-label="供应商筛选">
+            <option value="all">全部供应商</option>
+          </select>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">分类</span>
+          <div class="chip-group" role="group" aria-label="模型分类筛选">
+            <button type="button" class="chip" data-category-filter="all" data-label="全部">全部</button>
+            <button type="button" class="chip" data-category-filter="openai" data-label="OpenAI">OpenAI</button>
+            <button type="button" class="chip" data-category-filter="anthropic" data-label="Anthropic">Anthropic</button>
+            <button type="button" class="chip" data-category-filter="gemini" data-label="Gemini">Gemini</button>
+            <button type="button" class="chip" data-category-filter="cn" data-label="国模">国模</button>
+            <button type="button" class="chip" data-category-filter="other" data-label="其他">其他</button>
+          </div>
+          <span class="filter-spacer"></span>
+          <label class="sort-label">排序
+            <select id="sort-field">
+              <option value="name">按名称（默认倒序）</option>
+              <option value="provider">按供应商（默认正序）</option>
+            </select>
+          </label>
+          <button id="sort-dir" type="button" class="chip">倒序 ↓</button>
+        </div>
+      </div>
+      <div id="filter-summary" class="filter-summary"></div>
+      <div id="results" class="results"></div>
+    </section>
+
+    </div>
+
+    <div id="panel-notify" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-notify" hidden>
+    <section class="card notify-card">
+      <div class="card-head">
+        <div>
+          <h2>可用性变更通知</h2>
+          <p class="hint">模型可用性发生变化时，按所选渠道推送；渠道可多选。只在下面勾选了供应商和对应模型时才推送，模型 id 忽略大小写。</p>
+        </div>
+        <label class="notify-enabled"><input id="notify-enabled" type="checkbox"> 启用可用性变更通知</label>
+      </div>
+
+      <div class="notify-channels">
+        <span class="filter-label">推送渠道</span>
+        <div class="channel-options">
+          <label class="channel-option"><input id="notify-channel-dingtalk" type="checkbox"> 钉钉</label>
+          <label class="channel-option"><input id="notify-channel-bark" type="checkbox"> Bark（虾推啥）</label>
+        </div>
+      </div>
+
+      <div class="notify-config-grid">
+        <fieldset class="notify-config" id="notify-dingtalk-config">
+          <legend>钉钉</legend>
+          <label class="field"><span>Webhook 地址</span><input id="notify-dingtalk-webhook" type="text" autocomplete="off" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."></label>
+          <label class="field"><span>加签内容</span><input id="notify-dingtalk-secret" type="text" autocomplete="off" placeholder="SEC...（机器人安全设置里的加签密钥，可留空）"></label>
+          <button id="notify-test-dingtalk" class="btn btn-ghost" type="button">模拟推送</button>
+        </fieldset>
+        <fieldset class="notify-config" id="notify-bark-config">
+          <legend>Bark（虾推啥）</legend>
+          <label class="field"><span>Token</span><input id="notify-bark-token" type="text" autocomplete="off" placeholder="虾推啥 token"></label>
+          <p class="hint">按 xtuis.cn 的说明：只需填写 token，走 wx.xtuis.cn/&lt;token&gt;.send，text 为标题，desp 为正文。</p>
+          <button id="notify-test-bark" class="btn btn-ghost" type="button">模拟推送</button>
+        </fieldset>
+      </div>
+
+      <p class="hint">推送标题：变为可用时「{站点}站的{模型名}模型等您来蹬」，其它变更「{站点}站的{模型名}模型关停了」。正文：{模型名}模型变为{状态}，时间为 yyyy-MM-dd HH:mm:ss；该模型的所有站点可用性：{站点}站  可用/不可用。首次探测只建立基线、不推送。</p>
+
+      <div class="notify-scope-head">
+        <div>
+          <h3>通知范围</h3>
+          <p class="hint">联动选择：先选需要监控的供应商，再从这些供应商去重后的模型列表里多选模型。模型 id 忽略大小写。</p>
+        </div>
+      </div>
+      <div class="notify-scope-grid">
+        <div class="multi-field">
+          <span class="field-title">监控供应商</span>
+          <div class="multi-select" id="notify-provider-select">
+            <button type="button" class="multi-select-trigger" id="notify-provider-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span id="notify-provider-value" class="multi-select-value">请选择供应商</span>
+              <span class="multi-select-arrow" aria-hidden="true">▾</span>
+            </button>
+            <div class="multi-select-panel" id="notify-provider-panel" role="listbox" aria-multiselectable="true" hidden>
+              <div class="multi-actions">
+                <button id="notify-provider-select-all" class="link-btn" type="button">全选</button>
+                <button id="notify-provider-clear-all" class="link-btn" type="button">清空</button>
+              </div>
+              <input type="search" id="notify-provider-search" class="multi-select-search" placeholder="搜索供应商…" autocomplete="off">
+              <div id="notify-provider-options" class="multi-select-options"></div>
+            </div>
+          </div>
+        </div>
+        <div class="multi-field">
+          <span class="field-title">监控模型</span>
+          <div class="multi-select" id="notify-model-select">
+            <button type="button" class="multi-select-trigger" id="notify-model-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span id="notify-model-value" class="multi-select-value">请先选择供应商</span>
+              <span class="multi-select-arrow" aria-hidden="true">▾</span>
+            </button>
+            <div class="multi-select-panel" id="notify-model-panel" role="listbox" aria-multiselectable="true" hidden>
+              <input type="search" id="notify-model-search" class="multi-select-search" placeholder="搜索模型…" autocomplete="off">
+              <div id="notify-model-options" class="multi-select-options"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="notify-target-foot">
+        <span id="notify-target-count" class="muted"></span>
+        <button id="notify-targets-clear" class="btn btn-ghost" type="button">清空</button>
+      </div>
+      <p id="notify-msg" class="action-msg" role="status"></p>
+      <div id="notify-log" class="notify-log"></div>
+      <div class="actions">
+        <button id="save-notify" class="btn btn-primary" type="button">保存设置</button>
+        <span id="notify-save-note" class="muted">设置已保存</span>
+      </div>
+    </section>
+    </div>
+
+    <div id="panel-probe" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-probe" hidden>
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>雷达探测设置</h2>
+          <p class="hint">选择参与定时扫描的供应商，并设置定时间隔、可用性探测范围、单次探测超时与并发。</p>
         </div>
         <div class="head-actions">
           <label class="show-all-providers"><input id="show-all-providers" type="checkbox"> 显示全部</label>
@@ -74,52 +218,33 @@
         <span id="action-msg" class="action-msg" role="status"></span>
       </div>
     </section>
+    </div>
 
-    <section class="card">
-      <div class="card-head">
-        <div>
-          <h2>模型与可用性</h2>
-          <p id="last-run" class="hint">还没有运行记录。</p>
-        </div>
-      </div>
-      <div id="filterbar" class="filterbar">
-        <div class="filter-row">
-          <span class="filter-label">可用性</span>
-          <div class="chip-group" role="group" aria-label="可用性筛选">
-            <button type="button" class="chip" data-status-filter="available" data-label="成功">成功</button>
-            <button type="button" class="chip" data-status-filter="all" data-label="全部">全部</button>
-            <button type="button" class="chip" data-status-filter="failed" data-label="失败">失败</button>
-            <button type="button" class="chip" data-status-filter="none" data-label="未探测">未探测</button>
+
+    <div id="panel-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history" hidden>
+      <section class="card history-card">
+        <div class="card-head">
+          <div>
+            <h2>运行记录</h2>
+            <p class="hint">只显示最近 7 天的运行记录，按开始时间倒序。默认每页 20 条。</p>
           </div>
-        </div>
-        <div class="filter-row">
-          <span class="filter-label">分类</span>
-          <div class="chip-group" role="group" aria-label="模型分类筛选">
-            <button type="button" class="chip" data-category-filter="all" data-label="全部">全部</button>
-            <button type="button" class="chip" data-category-filter="openai" data-label="OpenAI">OpenAI</button>
-            <button type="button" class="chip" data-category-filter="anthropic" data-label="Anthropic">Anthropic</button>
-            <button type="button" class="chip" data-category-filter="gemini" data-label="Gemini">Gemini</button>
-            <button type="button" class="chip" data-category-filter="cn" data-label="国模">国模</button>
-            <button type="button" class="chip" data-category-filter="other" data-label="其他">其他</button>
-          </div>
-          <span class="filter-spacer"></span>
-          <label class="sort-label">排序
-            <select id="sort-field">
-              <option value="name">按名称（默认倒序）</option>
-              <option value="provider">按供应商（默认正序）</option>
-            </select>
+          <label class="history-page-size">每页
+            <select id="history-page-size">
+              <option value="10">10</option>
+              <option value="20" selected>20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select> 条
           </label>
-          <button id="sort-dir" type="button" class="chip">倒序 ↓</button>
         </div>
-      </div>
-      <div id="filter-summary" class="filter-summary"></div>
-      <div id="results" class="results"></div>
-    </section>
-
-    <section class="card history-card">
-      <div class="card-head"><h2>运行记录</h2></div>
-      <div id="history" class="history"></div>
-    </section>
+        <div id="history" class="history"></div>
+        <div class="history-pager">
+          <button id="history-prev" class="btn btn-ghost" type="button">上一页</button>
+          <span id="history-page-info" class="muted"></span>
+          <button id="history-next" class="btn btn-ghost" type="button">下一页</button>
+        </div>
+      </section>
+    </div>
 
     <footer class="foot">数据只保存在本机 Magpie 配置目录的 plugin-data/magpie-model-radar/state.json。</footer>
   </div>

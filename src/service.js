@@ -10,10 +10,21 @@ import { gatewayBase, magpieDirs, readClientShapes, readProviderCatalog } from "
 import { probeModel, probeModelCodex } from "./probe.js";
 import { refreshProviderModels, schedulePluginReload } from "./magpie-cli.js";
 import { DEFAULT_SETTINGS, normalizeSettings, validateSettingsPatch } from "./settings.js";
+import {
+  availabilityChanges,
+  buildAvailabilityMessage,
+  isNotifyTarget,
+  normalizeNotifySettings,
+  sendNotification,
+  validateNotifySettings,
+  NOTIFY_CHANNELS,
+} from "./notify.js";
 
-export const SERVICE_BUILD = "model-radar@0.1.11";
+export const SERVICE_BUILD = "model-radar@0.1.17";
 export const DEFAULT_PORT = 18791;
 export const STATE_VERSION = 1;
+export const HISTORY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const HISTORY_MAX_ENTRIES = 5000;
 
 const PAGE_ROOT = fileURLToPath(new URL("../page/", import.meta.url));
 const MAX_TIMER_MS = 2_147_483_647;
@@ -43,6 +54,7 @@ function initialState() {
     availability: {},
     lastRun: null,
     history: [],
+    notifyLog: [],
   };
 }
 
@@ -50,7 +62,17 @@ function asObject(v) {
   return v && typeof v === "object" && !Array.isArray(v) ? v : {};
 }
 
-function loadStateFile(file) {
+export function pruneHistory(history, nowMs = Date.now()) {
+  if (!Array.isArray(history)) return [];
+  const cutoff = nowMs - HISTORY_RETENTION_MS;
+  return history.filter((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const at = Date.parse(entry.finishedAt || entry.startedAt || "");
+    return Number.isFinite(at) && at >= cutoff;
+  }).slice(-HISTORY_MAX_ENTRIES);
+}
+
+function loadStateFile(file, nowMs = Date.now()) {
   let raw;
   try {
     raw = fs.readFileSync(file, "utf8");
@@ -66,7 +88,8 @@ function loadStateFile(file) {
     snapshots: asObject(s.snapshots),
     availability: asObject(s.availability),
     lastRun: s.lastRun && typeof s.lastRun === "object" ? s.lastRun : null,
-    history: Array.isArray(s.history) ? s.history.slice(-20) : [],
+    history: pruneHistory(s.history, nowMs),
+    notifyLog: Array.isArray(s.notifyLog) ? s.notifyLog.slice(-50) : [],
   };
 }
 
@@ -254,13 +277,14 @@ export async function startModelRadarService(options = {}) {
   const readCodexShape = typeof options.readCodexShape === "function"
     ? options.readCodexShape
     : () => readClientShapes({ configDir });
+  const notifyFetch = typeof options.notifyFetch === "function" ? options.notifyFetch : fetch;
   const pageKeyFile = path.join(path.dirname(stateFile), "page-key");
   const pageKey = loadOrCreatePageKey(pageKeyFile);
 
   let state;
   let loadWarning = null;
   try {
-    state = loadStateFile(stateFile);
+    state = loadStateFile(stateFile, now());
   } catch (error) {
     state = initialState();
     loadWarning = `状态文件读不出来：${errorText(error)}`;
@@ -337,10 +361,102 @@ export async function startModelRadarService(options = {}) {
       availability: state.availability,
       lastRun: state.lastRun,
       history: state.history,
+      notifyLog: state.notifyLog ?? [],
       running: currentRun !== null,
       nextRunAt: nextRunAt === null ? null : isoAt(nextRunAt),
       warnings,
     };
+  }
+
+  function providerDisplayName(pid) {
+    try {
+      return (readCatalog().providers ?? []).find((x) => x.id === pid)?.name || pid;
+    } catch {
+      return pid;
+    }
+  }
+
+  function collectModelSites(modelId) {
+    const needle = String(modelId).toLowerCase();
+    let names = new Map();
+    try {
+      names = new Map((readCatalog().providers ?? []).map((p) => [p.id, p.name || p.id]));
+    } catch { /* keep provider ids */ }
+    const sites = [];
+    for (const [pid, snap] of Object.entries(state.snapshots ?? {})) {
+      const hit = (snap?.models ?? []).find((m) => String(m.id).toLowerCase() === needle);
+      if (!hit) continue;
+      sites.push({ name: names.get(pid) || pid, available: state.availability?.[`${pid}/${hit.id}`]?.state === "available" });
+    }
+    sites.sort((a, b) => String(a.name).localeCompare(String(b.name), "zh-CN"));
+    return sites;
+  }
+
+  function buildChangeMessage(change) {
+    const slash = change.key.indexOf("/");
+    const pid = change.key.slice(0, slash);
+    const mid = change.key.slice(slash + 1);
+    const models = state.snapshots?.[pid]?.models;
+    const model = Array.isArray(models)
+      ? models.find((m) => String(m.id).toLowerCase() === mid.toLowerCase())
+      : null;
+    const providerName = providerDisplayName(pid);
+    return buildAvailabilityMessage({
+      modelName: model?.name || model?.id || mid,
+      modelId: model?.id || mid,
+      providerName,
+      providerId: pid,
+      from: change.from,
+      to: change.to,
+      checkedAt: state.availability?.[change.key]?.checkedAt || isoAt(now()),
+      sites: collectModelSites(model?.id || mid),
+    });
+  }
+
+  async function deliverAvailabilityNotifications(changes) {
+    const cfg = state.settings.notify;
+    if (!cfg || cfg.enabled !== true || !Array.isArray(cfg.channels) || cfg.channels.length === 0) return null;
+    if (!Array.isArray(changes) || changes.length === 0) return null;
+    let sent = 0;
+    let failed = 0;
+    const entries = [];
+    for (const change of changes) {
+      const message = buildChangeMessage(change);
+      const results = await Promise.all(cfg.channels.map((channel) => sendNotification(channel, cfg, message, notifyFetch)));
+      for (const r of results) {
+        if (r?.ok) sent += 1;
+        else failed += 1;
+      }
+      entries.push({
+        at: isoAt(now()),
+        key: change.key,
+        from: change.from,
+        to: change.to,
+        title: message.title,
+        body: message.body,
+        results,
+      });
+    }
+    state.notifyLog = [...(state.notifyLog ?? []), ...entries].slice(-50);
+    persist();
+    return { changes: changes.length, sent, failed };
+  }
+
+  function sampleNotification() {
+    const notify = state.settings.notify || {};
+    for (const pid of Array.isArray(notify.providers) ? notify.providers : []) {
+      for (const mid of Array.isArray(notify.models) ? notify.models : []) {
+        const model = (state.snapshots?.[pid]?.models ?? []).find(
+          (m) => String(m.id).toLowerCase() === String(mid).toLowerCase(),
+        );
+        if (model && isNotifyTarget(notify, pid, model.id)) return { modelName: model.name || model.id, modelId: model.id, providerId: pid, providerName: providerDisplayName(pid) };
+      }
+    }
+    for (const [pid, snap] of Object.entries(state.snapshots ?? {})) {
+      const model = Array.isArray(snap?.models) ? snap.models[0] : null;
+      if (model) return { modelName: model.name || model.id, modelId: model.id, providerId: pid, providerName: providerDisplayName(pid) };
+    }
+    return { modelName: "模型雷达", modelId: "model-radar", providerId: "model-radar", providerName: "模型雷达" };
   }
 
   async function executeRun(trigger) {
@@ -350,6 +466,7 @@ export async function startModelRadarService(options = {}) {
     const errors = [];
     const providerSummaries = [];
     const summary = { models: 0, probed: 0, available: 0, rate_limited: 0, blocked: 0, unavailable: 0, unknown: 0 };
+    const previousAvailability = { ...state.availability };
 
     try {
       if (settings.providers.length === 0) {
@@ -431,6 +548,16 @@ export async function startModelRadarService(options = {}) {
       errors.push(errorText(error));
     }
 
+    let notifyResult = null;
+    try {
+      if (settings.notify?.enabled) {
+        const changes = availabilityChanges(previousAvailability, state.availability, settings.notify);
+        notifyResult = await deliverAvailabilityNotifications(changes);
+      }
+    } catch (error) {
+      console.error(`[model-radar] notify failed: ${errorText(error)}`);
+    }
+
     const finished = Date.now();
     const lastRun = {
       startedAt,
@@ -441,11 +568,12 @@ export async function startModelRadarService(options = {}) {
       summary,
       providers: providerSummaries,
       errors: errors.slice(0, 20),
+      notify: notifyResult,
     };
     state.lastRun = lastRun;
-    state.history = [...(state.history ?? []), {
-      startedAt, finishedAt: lastRun.finishedAt, trigger, outcome: lastRun.outcome, summary,
-    }].slice(-20);
+    state.history = pruneHistory([...(state.history ?? []), {
+      startedAt, finishedAt: lastRun.finishedAt, trigger, outcome: lastRun.outcome, summary, durationMs: lastRun.durationMs,
+    }], finished);
     persist();
     return lastRun;
   }
@@ -490,6 +618,7 @@ export async function startModelRadarService(options = {}) {
     provider = (catalog?.providers ?? []).find((x) => x.id === pid) ?? null;
     const session = `magpie-model-radar/probe-one/${Date.now()}`;
     const result = await probeTarget(provider, key, session);
+    const previousState = state.availability[key]?.state;
     const checkedAt = isoAt(now());
     const entry = {
       state: result.state ?? "unknown",
@@ -500,6 +629,18 @@ export async function startModelRadarService(options = {}) {
     };
     state.availability[key] = entry;
     persist();
+    if (previousState && previousState !== entry.state) {
+      try {
+        const changes = availabilityChanges(
+          { [key]: { state: previousState } },
+          { [key]: entry },
+          state.settings.notify,
+        );
+        await deliverAvailabilityNotifications(changes);
+      } catch (error) {
+        console.error(`[model-radar] notify failed: ${errorText(error)}`);
+      }
+    }
     return {
       ok: true,
       key,
@@ -639,6 +780,35 @@ export async function startModelRadarService(options = {}) {
       const outcome = await probeOne(key);
       if (outcome.error) return sendJson(res, outcome.status || 400, { error: outcome.error });
       sendJson(res, 200, outcome);
+      return;
+    }
+    if (pathname === "/api/notify/test" && req.method === "POST") {
+      if (!tokenOK(req)) return sendJson(res, 401, { error: "页面密钥无效" });
+      const body = await readJsonBody(req);
+      const channel = typeof body.channel === "string" ? body.channel : "";
+      if (!NOTIFY_CHANNELS.includes(channel)) return sendJson(res, 400, { error: "channel 只能是 dingtalk 或 bark" });
+      let cfg = state.settings.notify;
+      if (body.notify !== undefined) {
+        const errors = validateNotifySettings(body.notify);
+        if (errors.length) return sendJson(res, 400, { error: errors.join("；") });
+        cfg = normalizeNotifySettings(body.notify, state.settings.notify);
+      }
+      const sample = sampleNotification();
+      const message = buildAvailabilityMessage({
+        ...sample,
+        from: "unknown",
+        to: "available",
+        checkedAt: isoAt(now()),
+        sites: collectModelSites(sample.modelId),
+      });
+      message.body = `这是一条模拟推送，用于验证模型雷达的通知渠道。\n${message.body}`;
+      const result = await sendNotification(channel, cfg, message, notifyFetch);
+      state.notifyLog = [...(state.notifyLog ?? []), {
+        at: isoAt(now()), test: true, key: `${sample.providerId}/${sample.modelId}`,
+        title: message.title, body: message.body, results: [result],
+      }].slice(-50);
+      persist();
+      sendJson(res, 200, { ok: result.ok === true, channel, result, message });
       return;
     }
     if (pathname === "/api/reload" && req.method === "POST") {
